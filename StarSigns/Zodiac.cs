@@ -10,72 +10,18 @@ using StardewValley.Characters;
 namespace StarSigns;
 
 public enum Sign { Aries, Taurus, Gemini, Cancer, Leo, Virgo, Libra, Scorpio, Sagittarius, Capricorn, Aquarius, Pisces }
+
 public enum Match { Neutral, Good, Clash }
 
-public static class Zodiac
-{
-    public const string Key = "Huskyn1nja.StarSigns/Sign";
-    public const string DataAsset = "Huskyn1nja.StarSigns/Signs";
-    static readonly string[] elements = { "Fire", "Earth", "Air", "Water" };
-    static Dictionary<string, SignData> data;
-
-    public static Dictionary<string, SignData> Data => data ??= Game1.content.Load<Dictionary<string, SignData>>(DataAsset);
-    public static void Invalidate() => data = null;
-    public static SignData Info(Sign s) => Data.TryGetValue(s.ToString(), out var d) && d != null ? d : SignData.Defaults()[s.ToString()];
-
-    public static Texture2D Texture(Sign s) => Game1.content.Load<Texture2D>(Info(s).Texture ?? ModEntry.IconAsset);
-    public static Rectangle IconSource(Sign s) => Game1.getSourceRectForStandardTileSheet(Texture(s), Info(s).SpriteIndex, 16, 16);
-
-    public static Sign? FromDate(Season season, int day)
-    {
-        foreach (var s in Enum.GetValues<Sign>())
-        {
-            var d = Info(s);
-            if (d.Season == season && day >= d.StartDay && day <= d.EndDay) return s;
-        }
-        return null;
-    }
-
-    public static Sign? Today() => FromDate(Game1.season, Game1.dayOfMonth);
-
-    public static Match Compare(Sign a, Sign b)
-    {
-        int gap = Math.Abs(a - b);
-        gap = Math.Min(gap, 12 - gap);
-        if (gap is 0 or 2 or 4) return Match.Good;
-        if (gap is 3 or 6) return Match.Clash;
-        return Match.Neutral;
-    }
-
-    public static Match MatchFor(Farmer who, Sign theirs)
-    {
-        if (Get(who) is not Sign mine) return Match.Neutral;
-        var match = Compare(mine, theirs);
-        return match == Match.Neutral && SignBuffs.Has(who, Stat.Charm) ? Match.Good : match;
-    }
-
-    public static Sign? Parse(string raw) => Enum.TryParse(raw, true, out Sign s) && Enum.IsDefined(s) ? s : null;
-
-    public static Sign? Get(Farmer who) => who != null && who.modData.TryGetValue(Key, out var raw) ? Parse(raw) : null;
-
-    public static void Set(Farmer who, Sign s) => who.modData[Key] = s.ToString();
-
-    public static Sign? Get(NPC npc) => npc is null or Child ? null : Get(npc.Name);
-
-    public static Sign? Get(string name)
-    {
-        if (name == null || !Game1.characterData.TryGetValue(name, out var npc)) return null;
-        if (npc.CustomFields != null && npc.CustomFields.TryGetValue(Key, out var forced)) return Parse(forced);
-        if (npc.BirthSeason is not Season season || npc.BirthDay < 1 || npc.BirthDay > 28) return null;
-        return FromDate(season, npc.BirthDay);
-    }
-
-    public static string Name(Sign s) => Info(s).DisplayName ?? ModEntry.T("sign." + s);
-    public static string Element(Sign s) => Info(s).Element ?? ModEntry.T("element." + elements[(int)s % 4]);
-    public static string Dates(Sign s) => ModEntry.T("dates", new { season = ModEntry.T("season." + Info(s).Season), start = Info(s).StartDay, end = Info(s).EndDay });
-}
-
 public enum EffectType { Bonus, Perk, Drawback }
+
+public enum Stat
+{
+    Farming, Fishing, Foraging, Mining, Luck, Attack, Defense, Speed, MaxEnergy, Magnetism,
+    FarmingXp, FishingXp, ForagingXp, MiningXp, CombatXp,
+    CropPrice, ArtisanPrice, GemPrice, FishPrice,
+    Charm
+}
 
 public class SignEffect
 {
@@ -95,24 +41,55 @@ public class SignData
     public string Texture = ModEntry.IconAsset;
     public int SpriteIndex;
     public List<SignEffect> Effects = new();
+}
+
+public static class Zodiac
+{
+    public const string Key = "Huskyn1nja.StarSigns/Sign";
+    public const string DataAsset = "Huskyn1nja.StarSigns/Signs";
+
+    static readonly string[] elements = { "Fire", "Earth", "Air", "Water" };
+    static Dictionary<string, SignData> data;
+
+    public static Dictionary<string, SignData> Data
+    {
+        get
+        {
+            data ??= Game1.content.Load<Dictionary<string, SignData>>(DataAsset);
+            return data;
+        }
+    }
+
+    public static void Invalidate() => data = null;
+
+    public static SignData Info(Sign sign)
+    {
+        if (Data.TryGetValue(sign.ToString(), out var info) && info != null)
+            return info;
+        return Defaults()[sign.ToString()];
+    }
 
     public static Dictionary<string, SignData> Defaults()
     {
-        var data = new Dictionary<string, SignData>();
-        void Add(Sign sign, int sprite, Stat bonus, float b, Stat perk, float p, Stat drawback, float d)
+        var signs = new Dictionary<string, SignData>();
+
+        void Add(Sign sign, int sprite, Stat bonus, float bonusAmount, Stat perk, float perkAmount, Stat drawback, float drawbackAmount)
         {
             int i = (int)sign;
-            data[sign.ToString()] = new SignData
+            int[] starts = { 1, 10, 19 };
+            int[] ends = { 9, 18, 28 };
+
+            signs[sign.ToString()] = new SignData
             {
                 Season = (Season)(i / 3),
-                StartDay = new[] { 1, 10, 19 }[i % 3],
-                EndDay = new[] { 9, 18, 28 }[i % 3],
+                StartDay = starts[i % 3],
+                EndDay = ends[i % 3],
                 SpriteIndex = sprite,
                 Effects = new()
                 {
-                    new() { Id = "Bonus", Type = EffectType.Bonus, Stat = bonus, Amount = b },
-                    new() { Id = "Perk", Type = EffectType.Perk, Stat = perk, Amount = p },
-                    new() { Id = "Drawback", Type = EffectType.Drawback, Stat = drawback, Amount = d }
+                    new() { Id = "Bonus", Type = EffectType.Bonus, Stat = bonus, Amount = bonusAmount },
+                    new() { Id = "Perk", Type = EffectType.Perk, Stat = perk, Amount = perkAmount },
+                    new() { Id = "Drawback", Type = EffectType.Drawback, Stat = drawback, Amount = drawbackAmount }
                 }
             };
         }
@@ -129,14 +106,98 @@ public class SignData
         Add(Sign.Capricorn, 9, Stat.Mining, 1, Stat.MaxEnergy, 30, Stat.Luck, -1);
         Add(Sign.Aquarius, 10, Stat.Magnetism, 64, Stat.FarmingXp, 0.25f, Stat.Fishing, -1);
         Add(Sign.Pisces, 11, Stat.Fishing, 1, Stat.FishPrice, 0.1f, Stat.Defense, -2);
-        return data;
-    }
-}
 
-public enum Stat
-{
-    Farming, Fishing, Foraging, Mining, Luck, Attack, Defense, Speed, MaxEnergy, Magnetism,
-    FarmingXp, FishingXp, ForagingXp, MiningXp, CombatXp, CropPrice, ArtisanPrice, GemPrice, FishPrice, Charm
+        return signs;
+    }
+
+    public static Texture2D Texture(Sign sign) => Game1.content.Load<Texture2D>(Info(sign).Texture ?? ModEntry.IconAsset);
+
+    public static Rectangle IconSource(Sign sign) => Game1.getSourceRectForStandardTileSheet(Texture(sign), Info(sign).SpriteIndex, 16, 16);
+
+    public static Sign? FromDate(Season season, int day)
+    {
+        foreach (var sign in Enum.GetValues<Sign>())
+        {
+            var info = Info(sign);
+            if (info.Season == season && day >= info.StartDay && day <= info.EndDay)
+                return sign;
+        }
+        return null;
+    }
+
+    public static Sign? Today() => FromDate(Game1.season, Game1.dayOfMonth);
+
+    public static Match Compare(Sign a, Sign b)
+    {
+        int gap = Math.Abs(a - b);
+        if (gap > 6)
+            gap = 12 - gap;
+
+        if (gap == 0 || gap == 2 || gap == 4)
+            return Match.Good;
+        if (gap == 3 || gap == 6)
+            return Match.Clash;
+        return Match.Neutral;
+    }
+
+    public static Match MatchFor(Farmer who, Sign theirs)
+    {
+        var mine = Get(who);
+        if (mine == null)
+            return Match.Neutral;
+
+        var match = Compare(mine.Value, theirs);
+        if (match == Match.Neutral && SignBuffs.Has(who, Stat.Charm))
+            return Match.Good;
+        return match;
+    }
+
+    public static Sign? Parse(string raw)
+    {
+        if (Enum.TryParse(raw, true, out Sign sign) && Enum.IsDefined(sign))
+            return sign;
+        return null;
+    }
+
+    public static Sign? Get(Farmer who)
+    {
+        if (who == null || !who.modData.TryGetValue(Key, out var raw))
+            return null;
+        return Parse(raw);
+    }
+
+    public static void Set(Farmer who, Sign sign) => who.modData[Key] = sign.ToString();
+
+    public static Sign? Get(NPC npc)
+    {
+        if (npc == null || npc is Child)
+            return null;
+        return Get(npc.Name);
+    }
+
+    public static Sign? Get(string name)
+    {
+        if (name == null || !Game1.characterData.TryGetValue(name, out var npc))
+            return null;
+
+        if (npc.CustomFields != null && npc.CustomFields.TryGetValue(Key, out var forced))
+            return Parse(forced);
+
+        if (npc.BirthSeason == null || npc.BirthDay < 1 || npc.BirthDay > 28)
+            return null;
+
+        return FromDate(npc.BirthSeason.Value, npc.BirthDay);
+    }
+
+    public static string Name(Sign sign) => Info(sign).DisplayName ?? ModEntry.T("sign." + sign);
+
+    public static string Element(Sign sign) => Info(sign).Element ?? ModEntry.T("element." + elements[(int)sign % 4]);
+
+    public static string Dates(Sign sign)
+    {
+        var info = Info(sign);
+        return ModEntry.T("dates", new { season = ModEntry.T("season." + info.Season), start = info.StartDay, end = info.EndDay });
+    }
 }
 
 public static class SignBuffs
@@ -144,30 +205,55 @@ public static class SignBuffs
     const string MainId = "Huskyn1nja.StarSigns_Sign";
     const string SurgeId = "Huskyn1nja.StarSigns_Surge";
 
-    static bool IsBuff(SignEffect e) => e.Stat <= Stat.Magnetism;
+    static readonly Color goodColor = new(40, 110, 40);
+    static readonly Color badColor = new(150, 40, 40);
+    static readonly Color seasonColor = new(70, 60, 140);
+
+    static bool IsBuff(SignEffect effect) => effect.Stat <= Stat.Magnetism;
 
     public static bool InSeason(Sign sign) => Zodiac.Today() == sign;
 
-    public static bool Has(Farmer who, Stat stat) => Zodiac.Get(who) is Sign s && Zodiac.Info(s).Effects.Any(e => e.Stat == stat);
+    public static bool Has(Farmer who, Stat stat)
+    {
+        var sign = Zodiac.Get(who);
+        return sign != null && Zodiac.Info(sign.Value).Effects.Any(e => e.Stat == stat);
+    }
 
     public static float Amount(Farmer who, Stat stat)
     {
-        if (Zodiac.Get(who) is not Sign s) return 0;
-        bool doubled = InSeason(s);
-        return Zodiac.Info(s).Effects.Where(e => e.Stat == stat).Sum(e => e.Amount * (doubled && e.Type != EffectType.Drawback ? 2 : 1));
+        var sign = Zodiac.Get(who);
+        if (sign == null)
+            return 0;
+
+        bool doubled = InSeason(sign.Value);
+        float total = 0;
+        foreach (var effect in Zodiac.Info(sign.Value).Effects)
+        {
+            if (effect.Stat != stat)
+                continue;
+            bool boost = doubled && effect.Type != EffectType.Drawback;
+            total += boost ? effect.Amount * 2 : effect.Amount;
+        }
+        return total;
     }
 
     public static void Apply(Farmer who, Sign sign, bool announce)
     {
         var effects = Zodiac.Info(sign).Effects;
-        var boosts = effects.Where(e => e.Type != EffectType.Drawback).ToList();
         string name = Zodiac.Name(sign);
 
-        who.applyBuff(Make(MainId, sign, name, Join(ModEntry.T("buff.desc"), effects, 1), effects));
-        who.buffs.Remove(SurgeId);
-        if (!InSeason(sign)) return;
+        string desc = BuffText(ModEntry.T("buff.desc"), effects, 1);
+        who.applyBuff(Make(MainId, sign, name, desc, effects));
 
-        who.applyBuff(Make(SurgeId, sign, ModEntry.T("surge.name", new { sign = name }), Join(ModEntry.T("surge.desc", new { sign = name }), boosts.Where(e => e.Stat != Stat.Charm), 2), boosts));
+        who.buffs.Remove(SurgeId);
+        if (!InSeason(sign))
+            return;
+
+        var boosts = effects.Where(e => e.Type != EffectType.Drawback).ToList();
+        string surgeName = ModEntry.T("surge.name", new { sign = name });
+        string surgeDesc = BuffText(ModEntry.T("surge.desc", new { sign = name }), boosts.Where(e => e.Stat != Stat.Charm), 2);
+        who.applyBuff(Make(SurgeId, sign, surgeName, surgeDesc, boosts));
+
         if (announce && Game1.dayOfMonth == Zodiac.Info(sign).StartDay)
             Game1.addHUDMessage(new HUDMessage(ModEntry.T("surge.hud", new { sign = name }), HUDMessage.newQuest_type));
     }
@@ -180,30 +266,47 @@ public static class SignBuffs
 
     public static List<(string Text, Color Color)> Lines(Sign sign)
     {
-        var lines = Zodiac.Info(sign).Effects
-            .Select(e => (Describe(e, 1), e.Type == EffectType.Drawback ? new Color(150, 40, 40) : new Color(40, 110, 40)))
-            .ToList();
-        lines.Add((ModEntry.T("surge.line"), new Color(70, 60, 140)));
+        var lines = new List<(string Text, Color Color)>();
+        foreach (var effect in Zodiac.Info(sign).Effects)
+            lines.Add((Describe(effect, 1), effect.Type == EffectType.Drawback ? badColor : goodColor));
+
+        lines.Add((ModEntry.T("surge.line"), seasonColor));
         return lines;
     }
 
-    static string Join(string desc, IEnumerable<SignEffect> effects, float mult) =>
-        string.Join("\n", effects.Where(e => !IsBuff(e)).Select(e => Describe(e, mult)).Prepend(desc));
-
-    static string Describe(SignEffect e, float mult)
+    static string BuffText(string desc, IEnumerable<SignEffect> effects, float mult)
     {
-        if (e.Stat == Stat.Charm) return ModEntry.T("stat.Charm");
-        float value = e.Amount * mult;
-        string amount = IsBuff(e) ? value.ToString() : (value * 100).ToString("0") + "%";
-        return ModEntry.T("stat.line", new { amount = (value > 0 ? "+" : "") + amount, stat = ModEntry.T("stat." + e.Stat) });
+        var lines = new List<string> { desc };
+        foreach (var effect in effects)
+        {
+            if (!IsBuff(effect))
+                lines.Add(Describe(effect, mult));
+        }
+        return string.Join("\n", lines);
+    }
+
+    static string Describe(SignEffect effect, float mult)
+    {
+        if (effect.Stat == Stat.Charm)
+            return ModEntry.T("stat.Charm");
+
+        float value = effect.Amount * mult;
+        string amount = IsBuff(effect) ? value.ToString() : (value * 100).ToString("0") + "%";
+        if (value > 0)
+            amount = "+" + amount;
+
+        return ModEntry.T("stat.line", new { amount, stat = ModEntry.T("stat." + effect.Stat) });
     }
 
     static Buff Make(string id, Sign sign, string name, string desc, IEnumerable<SignEffect> effects)
     {
         var fx = new BuffEffects();
-        foreach (var e in effects.Where(IsBuff))
+        foreach (var effect in effects)
         {
-            var field = e.Stat switch
+            if (!IsBuff(effect))
+                continue;
+
+            var field = effect.Stat switch
             {
                 Stat.Farming => fx.FarmingLevel,
                 Stat.Fishing => fx.FishingLevel,
@@ -216,8 +319,10 @@ public static class SignBuffs
                 Stat.MaxEnergy => fx.MaxStamina,
                 _ => fx.MagneticRadius
             };
-            field.Value += e.Amount;
+            field.Value += effect.Amount;
         }
-        return new Buff(id, "Huskyn1nja.StarSigns", ModEntry.T("panel.title"), Buff.ENDLESS, Zodiac.Texture(sign), Zodiac.Info(sign).SpriteIndex, fx, false, name, desc);
+
+        return new Buff(id, "Huskyn1nja.StarSigns", ModEntry.T("panel.title"), Buff.ENDLESS,
+            Zodiac.Texture(sign), Zodiac.Info(sign).SpriteIndex, fx, false, name, desc);
     }
 }
