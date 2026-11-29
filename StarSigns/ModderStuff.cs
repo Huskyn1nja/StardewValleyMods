@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using StarSigns.Menus;
 using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Delegates;
@@ -24,63 +23,102 @@ static class Hooks
         GameStateQuery.Register(Prefix + "PLAYER_IN_SEASON", PlayerInSeason);
         GameStateQuery.Register(Prefix + "NPC_SIGN", NpcSign);
         GameStateQuery.Register(Prefix + "MATCH", NpcMatch);
-        GameStateQuery.Register(Prefix + "CURRENT_SIGN", (q, _) => AnyOf(q, 1, Zodiac.Today()?.ToString() ?? "None"));
+        GameStateQuery.Register(Prefix + "CURRENT_SIGN", CurrentSign);
+
         TriggerActionManager.RegisterAction(Prefix + "SetSign", SetSign);
         TriggerActionManager.RegisterAction(Prefix + "OpenPicker", OpenPicker);
     }
 
     public static void RegisterTokens(IContentPatcherApi cp, IManifest manifest)
     {
-        if (cp == null) return;
-        cp.RegisterToken(manifest, "PlayerSign", () => Ready(Zodiac.Get(Game1.player)?.ToString() ?? "None"));
-        cp.RegisterToken(manifest, "PlayerSignName", () => Ready(Zodiac.Get(Game1.player) is Sign s ? Zodiac.Name(s) : ""));
-        cp.RegisterToken(manifest, "CurrentSign", () => Ready(Zodiac.Today()?.ToString() ?? "None"));
-        cp.RegisterToken(manifest, "CurrentSignName", () => Ready(Zodiac.Today() is Sign s ? Zodiac.Name(s) : ""));
+        cp.RegisterToken(manifest, "PlayerSign", () => Token(SignId(Zodiac.Get(Game1.player))));
+        cp.RegisterToken(manifest, "PlayerSignName", () => Token(SignName(Zodiac.Get(Game1.player))));
+        cp.RegisterToken(manifest, "CurrentSign", () => Token(SignId(Zodiac.Today())));
+        cp.RegisterToken(manifest, "CurrentSignName", () => Token(SignName(Zodiac.Today())));
     }
 
-    static IEnumerable<string> Ready(string value) => !Context.IsWorldReady ? null : value == "" ? Array.Empty<string>() : new[] { value };
+    static string SignId(Sign? sign) => sign?.ToString() ?? "None";
 
-    static bool AnyOf(string[] q, int start, string value) => q.Skip(start).Any(v => v.Equals(value, StringComparison.OrdinalIgnoreCase));
+    static string SignName(Sign? sign) => sign == null ? "" : Zodiac.Name(sign.Value);
 
-    static bool PlayerSign(string[] q, GameStateQueryContext ctx)
+    static IEnumerable<string> Token(string value)
     {
-        if (!ArgUtility.TryGet(q, 1, out var target, out var error)) return GameStateQuery.Helpers.ErrorResult(q, error);
-        return GameStateQuery.Helpers.WithPlayer(ctx.Player, target, who => AnyOf(q, 2, Zodiac.Get(who)?.ToString() ?? "None"));
+        if (!Context.IsWorldReady)
+            return null;
+        if (value == "")
+            return Array.Empty<string>();
+        return new[] { value };
     }
 
-    static bool PlayerInSeason(string[] q, GameStateQueryContext ctx)
+    static bool AnyOf(string[] query, int start, string value)
     {
-        if (!ArgUtility.TryGet(q, 1, out var target, out var error)) return GameStateQuery.Helpers.ErrorResult(q, error);
-        return GameStateQuery.Helpers.WithPlayer(ctx.Player, target, who => Zodiac.Get(who) is Sign s && SignBuffs.InSeason(s));
+        return query.Skip(start).Any(arg => arg.Equals(value, StringComparison.OrdinalIgnoreCase));
     }
 
-    static bool NpcSign(string[] q, GameStateQueryContext ctx)
+    static bool PlayerSign(string[] query, GameStateQueryContext context)
     {
-        if (!ArgUtility.TryGet(q, 1, out var npc, out var error)) return GameStateQuery.Helpers.ErrorResult(q, error);
-        return AnyOf(q, 2, Zodiac.Get(npc)?.ToString() ?? "None");
+        if (!ArgUtility.TryGet(query, 1, out var player, out var error))
+            return GameStateQuery.Helpers.ErrorResult(query, error);
+
+        return GameStateQuery.Helpers.WithPlayer(context.Player, player, who => AnyOf(query, 2, SignId(Zodiac.Get(who))));
     }
 
-    static bool NpcMatch(string[] q, GameStateQueryContext ctx)
+    static bool PlayerInSeason(string[] query, GameStateQueryContext context)
     {
-        if (!ArgUtility.TryGet(q, 1, out var target, out var error) || !ArgUtility.TryGet(q, 2, out var npc, out error))
-            return GameStateQuery.Helpers.ErrorResult(q, error);
-        return GameStateQuery.Helpers.WithPlayer(ctx.Player, target, who => AnyOf(q, 3, (Zodiac.Get(npc) is Sign s ? Zodiac.MatchFor(who, s) : Match.Neutral).ToString()));
+        if (!ArgUtility.TryGet(query, 1, out var player, out var error))
+            return GameStateQuery.Helpers.ErrorResult(query, error);
+
+        return GameStateQuery.Helpers.WithPlayer(context.Player, player, who =>
+        {
+            var sign = Zodiac.Get(who);
+            return sign != null && SignBuffs.InSeason(sign.Value);
+        });
     }
 
-    static bool SetSign(string[] args, TriggerActionContext ctx, out string error)
+    static bool NpcSign(string[] query, GameStateQueryContext context)
     {
-        if (!ArgUtility.TryGet(args, 1, out var raw, out error)) return false;
-        if (Zodiac.Parse(raw) is not Sign sign)
+        if (!ArgUtility.TryGet(query, 1, out var npc, out var error))
+            return GameStateQuery.Helpers.ErrorResult(query, error);
+
+        return AnyOf(query, 2, SignId(Zodiac.Get(npc)));
+    }
+
+    static bool NpcMatch(string[] query, GameStateQueryContext context)
+    {
+        if (!ArgUtility.TryGet(query, 1, out var player, out var error) || !ArgUtility.TryGet(query, 2, out var npc, out error))
+            return GameStateQuery.Helpers.ErrorResult(query, error);
+
+        return GameStateQuery.Helpers.WithPlayer(context.Player, player, who =>
+        {
+            var theirs = Zodiac.Get(npc);
+            var match = theirs == null ? Match.Neutral : Zodiac.MatchFor(who, theirs.Value);
+            return AnyOf(query, 3, match.ToString());
+        });
+    }
+
+    static bool CurrentSign(string[] query, GameStateQueryContext context)
+    {
+        return AnyOf(query, 1, SignId(Zodiac.Today()));
+    }
+
+    static bool SetSign(string[] args, TriggerActionContext context, out string error)
+    {
+        if (!ArgUtility.TryGet(args, 1, out var raw, out error))
+            return false;
+
+        var sign = Zodiac.Parse(raw);
+        if (sign == null)
         {
             error = $"'{raw}' isn't a star sign";
             return false;
         }
-        Zodiac.Set(Game1.player, sign);
-        SignBuffs.Apply(Game1.player, sign, false);
+
+        Zodiac.Set(Game1.player, sign.Value);
+        SignBuffs.Apply(Game1.player, sign.Value, false);
         return true;
     }
 
-    static bool OpenPicker(string[] args, TriggerActionContext ctx, out string error)
+    static bool OpenPicker(string[] args, TriggerActionContext context, out string error)
     {
         error = null;
         Game1.activeClickableMenu = new SignPickerMenu();
